@@ -2,6 +2,15 @@ require("m1ster_propper")
 
 if M1sterPropperGameMode == nil then M1sterPropperGameMode = class({}) end
 
+function Precache(context)
+    PrecacheResource("particle", "particles/items_fx/enchanted_mango.vpcf", context)
+    PrecacheResource("particle", "particles/units/heroes/hero_alchemist/alchemist_acid_spray.vpcf", context)
+    PrecacheResource("particle", "particles/units/heroes/hero_bloodseeker/bloodseeker_bloodrite.vpcf", context)
+    PrecacheResource("particle", "particles/ui_mouseactions/drag_selected_ring.vpcf", context)
+    PrecacheResource("particle", "particles/units/heroes/hero_enigma/enigma_malefice.vpcf", context)
+    PrecacheResource("particle", "particles/units/heroes/hero_bristleback/bristleback_viscous_nasal_goo.vpcf", context)
+end
+
 function Activate()
     GameRules.M1sterPropperGameMode = M1sterPropperGameMode()
     GameRules.M1sterPropperGameMode:InitGameMode()
@@ -16,6 +25,7 @@ function M1sterPropperGameMode:InitGameMode()
     GameRules:SetShowcaseTime(0)
     GameRules:SetUseUniversalShopMode(false)
     GameRules:SetSameHeroSelectionEnabled(true)
+
     ListenToGameEvent("player_connect_full", Dynamic_Wrap(M1sterPropperGameMode, "OnPlayerConnectFull"), self)
     ListenToGameEvent("npc_spawned", Dynamic_Wrap(M1sterPropperGameMode, "OnNPCSpawned"), self)
     ListenToGameEvent("game_rules_state_change", Dynamic_Wrap(M1sterPropperGameMode, "OnStateChange"), self)
@@ -24,8 +34,7 @@ end
 function M1sterPropperGameMode:OnPlayerConnectFull(event)
     local pid = event.PlayerID
     if pid == nil or pid < 0 then return end
-    -- Slots are assigned deterministically: first connected player is Radiant, next five Dire.
-    -- Lobby team selection remains the final authority if the lobby is configured manually.
+
     local ids = {}
     for i = 0, DOTA_MAX_TEAM_PLAYERS - 1 do
         if PlayerResource:IsValidPlayerID(i) and PlayerResource:GetPlayer(i) then table.insert(ids, i) end
@@ -52,7 +61,6 @@ end
 
 function M1sterPropperGameMode:OnStateChange()
     if GameRules:State_Get() == DOTA_GAMERULES_STATE_GAME_IN_PROGRESS then
-        -- Ordinary Dota progression, shops, creeps, towers, barracks and Ancient remain enabled.
         print("[M1ster_Propper] 1v5 match started")
     end
 end
