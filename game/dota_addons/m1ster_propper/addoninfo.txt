@@ -1,0 +1,7 @@
+"AddonInfo"
+{
+    "addontitle" "M1ster_Propper"
+    "addonauthor" "Custom Hero Project"
+    "AddonDescription" "1 versus 5 custom hero mode"
+    "addontags" "custom,hero,1v5"
+}

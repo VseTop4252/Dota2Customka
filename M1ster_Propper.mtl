@@ -1,0 +1,21 @@
+# M1ster_Propper prototype materials
+newmtl body
+Ka 0.08 0.08 0.08
+Kd 0.30 0.30 0.34
+Ks 0.25 0.25 0.25
+Ns 24
+newmtl white_cloth
+Ka 0.20 0.20 0.20
+Kd 0.88 0.88 0.84
+Ks 0.15 0.15 0.15
+Ns 18
+newmtl dark_trim
+Ka 0.03 0.03 0.03
+Kd 0.06 0.06 0.08
+Ks 0.35 0.35 0.35
+Ns 32
+newmtl wood
+Ka 0.10 0.06 0.02
+Kd 0.42 0.23 0.08
+Ks 0.10 0.10 0.10
+Ns 12
