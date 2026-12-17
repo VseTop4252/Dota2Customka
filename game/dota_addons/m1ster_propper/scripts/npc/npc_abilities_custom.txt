@@ -11,32 +11,20 @@
         "ScriptFile" "m1ster_propper"
         "AbilityTextureName" "morphling_waveform"
         "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_CHANNELLED"
-        "AbilityCastRange" "900"
+        "AbilityCastRange" "800 900 1000 1100"
         "AbilityCastPoint" "0"
         "AbilityChannelTime" "0.75"
         "AbilityCooldown" "12 10 8 6"
         "AbilityManaCost" "70 80 90 100"
-        "AbilityValues" { "distance" "900" "speed" "1200" }
-    
-        "AbilitySpecial"
+
+        "AbilityValues"
         {
-            "01"
-            {
-                "var_type" "FIELD_INTEGER"
-                "distance" "900"
-            }
-            "02"
-            {
-                "var_type" "FIELD_INTEGER"
-                "speed" "1200"
-            }
-            "03"
-            {
-                "var_type" "FIELD_INTEGER"
-                "stacks" "1 2 3 4"
-            }
+            "distance" "800 900 1000 1100"
+            "speed" "1200"
+            "stacks" "1 2 3 4"
         }
-}
+    }
+
     "mp_gravity_potion"
     {
         "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY"
@@ -49,27 +37,18 @@
         "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_NO_TARGET"
         "AbilityCooldown" "24 21 18 15"
         "AbilityManaCost" "100 110 120 130"
-        "AbilityValues" { "radius" "1200" "delay" "2" }
-    
-        "AbilitySpecial"
+
+        "AbilityValues"
         {
-            "01"
-            {
-                "var_type" "FIELD_INTEGER"
-                "radius" "1200"
-            }
-            "02"
-            {
-                "var_type" "FIELD_FLOAT"
-                "delay" "2"
-            }
+            "radius" "1200"
+            "delay" "2"
         }
-}
+    }
+
     "mp_fruit_attack"
     {
         "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY"
         "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO"
-        // Damage and dispel metadata differ between Orange and Kiwi Storm; see mode-specific tooltip notes.
 
         "BaseClass" "ability_lua"
         "ScriptFile" "m1ster_propper"
@@ -79,62 +58,23 @@
         "AbilityCooldown" "18 16 14 12"
         "AbilityManaCost" "90 100 110 120"
         "AbilityChannelTime" "1.0"
-        "AbilityValues" { "orange_radius" "400" "orange_speed" "1200" "kiwi_count" "20" "kiwi_scatter_radius" "500" "kiwi_radius" "50" "kiwi_lifetime" "10" }
-    
-        "AbilitySpecial"
+
+        "AbilityValues"
         {
-            "01"
-            {
-                "var_type" "FIELD_INTEGER"
-                "orange_damage" "100 150 200 250"
-            }
-            "02"
-            {
-                "var_type" "FIELD_INTEGER"
-                "orange_stacks" "2 3 4 5"
-            }
-            "03"
-            {
-                "var_type" "FIELD_INTEGER"
-                "orange_radius" "400"
-            }
-            "04"
-            {
-                "var_type" "FIELD_INTEGER"
-                "orange_range" "1000"
-            }
-            "05"
-            {
-                "var_type" "FIELD_INTEGER"
-                "kiwi_damage" "40 60 80 100"
-            }
-            "06"
-            {
-                "var_type" "FIELD_INTEGER"
-                "kiwi_count" "20"
-            }
-            "07"
-            {
-                "var_type" "FIELD_INTEGER"
-                "kiwi_scatter_radius" "500"
-            }
-            "08"
-            {
-                "var_type" "FIELD_INTEGER"
-                "kiwi_trigger_radius" "50"
-            }
-            "09"
-            {
-                "var_type" "FIELD_FLOAT"
-                "kiwi_lifetime" "10"
-            }
-            "10"
-            {
-                "var_type" "FIELD_FLOAT"
-                "kiwi_root_duration" "0.5"
-            }
+            "orange_damage" "100 150 200 250"
+            "orange_stacks" "2 3 4 5"
+            "orange_radius" "400"
+            "orange_range" "1000"
+            "orange_speed" "1200"
+            "kiwi_damage" "40 60 80 100"
+            "kiwi_count" "20"
+            "kiwi_scatter_radius" "500"
+            "kiwi_trigger_radius" "50"
+            "kiwi_lifetime" "10"
+            "kiwi_root_duration" "0.5"
         }
-}
+    }
+
     "mp_spit"
     {
         "AbilityUnitDamageType" "DAMAGE_TYPE_MAGICAL"
@@ -146,39 +86,22 @@
         "ScriptFile" "m1ster_propper"
         "AbilityTextureName" "bristleback_viscous_nasal_goo"
         "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET"
-        "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY"
-        "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO"
         "AbilityUnitTargetFlags" "DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES"
         "AbilityCastRange" "500"
         "AbilityCooldown" "8"
         "AbilityManaCost" "0"
         "MaxLevel" "1"
         "AbilityStartLevel" "1"
-    
-        "AbilitySpecial"
+
+        "AbilityValues"
         {
-            "01"
-            {
-                "var_type" "FIELD_INTEGER"
-                "base_damage" "50"
-            }
-            "02"
-            {
-                "var_type" "FIELD_INTEGER"
-                "damage_per_stack" "35"
-            }
-            "03"
-            {
-                "var_type" "FIELD_INTEGER"
-                "splash_radius" "200"
-            }
-            "04"
-            {
-                "var_type" "FIELD_INTEGER"
-                "projectile_speed" "1200"
-            }
+            "base_damage" "50"
+            "damage_per_stack" "35"
+            "splash_radius" "200"
+            "projectile_speed" "1200"
         }
-}
+    }
+
     "mp_ragebait"
     {
         "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY"
@@ -197,22 +120,14 @@
         "RequiredLevel" "6"
         "LevelsBetweenUpgrades" "6"
         "MaxLevel" "3"
-        "AbilityValues" { "duration" "6 8 10" "damage_reduction" "30 40 50" }
-    
-        "AbilitySpecial"
+
+        "AbilityValues"
         {
-            "01"
-            {
-                "var_type" "FIELD_FLOAT"
-                "duration" "6 8 10"
-            }
-            "02"
-            {
-                "var_type" "FIELD_INTEGER"
-                "damage_reduction" "30 40 50"
-            }
+            "duration" "6 8 10"
+            "damage_reduction" "30 40 50"
         }
-}
+    }
+
     "mp_slippery_type"
     {
         "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY"
@@ -223,43 +138,19 @@
         "BaseClass" "ability_lua"
         "ScriptFile" "m1ster_propper"
         "AbilityTextureName" "bristleback_viscous_nasal_goo"
-        // Mark as a real Dota 2 Innate Ability, not merely a passive skill.
         "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_PASSIVE | DOTA_ABILITY_BEHAVIOR_INNATE_UI"
         "Innate" "1"
         "MaxLevel" "1"
-    
-        "AbilitySpecial"
+
+        "AbilityValues"
         {
-            "01"
-            {
-                "var_type" "FIELD_INTEGER"
-                "aura_radius" "600"
-            }
-            "02"
-            {
-                "var_type" "FIELD_INTEGER"
-                "stack_slow" "1"
-            }
-            "03"
-            {
-                "var_type" "FIELD_INTEGER"
-                "max_slow" "80"
-            }
-            "04"
-            {
-                "var_type" "FIELD_FLOAT"
-                "stack_expire" "15"
-            }
-            "05"
-            {
-                "var_type" "FIELD_INTEGER"
-                "status_resistance_per_level" "2"
-            }
-            "06"
-            {
-                "var_type" "FIELD_INTEGER"
-                "status_resistance_cap" "50"
-            }
+            "aura_radius" "600"
+            "stack_slow" "1"
+            "max_slow" "80"
+            "stack_expire" "15"
+            "status_resistance_per_level" "2"
+            "status_resistance_cap" "50"
+            "stacks_per_second" "1"
         }
-}
+    }
 }
