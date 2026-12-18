@@ -3,9 +3,8 @@ require("m1ster_propper")
 if M1sterPropperGameMode == nil then M1sterPropperGameMode = class({}) end
 
 function Precache(context)
-    PrecacheResource("particle", "particles/items_fx/enchanted_mango.vpcf", context)
-    PrecacheResource("particle", "particles/units/heroes/hero_alchemist/alchemist_acid_spray.vpcf", context)
-    PrecacheResource("particle", "particles/units/heroes/hero_bloodseeker/bloodseeker_bloodrite.vpcf", context)
+    PrecacheResource("particle", "particles/items_fx/item_mango.vpcf", context)
+    PrecacheResource("particle", "particles/econ/items/legion/legion_dark_carnival/legion_duel_carnival_start_ring_flash.vpcf", context)
     PrecacheResource("particle", "particles/ui_mouseactions/drag_selected_ring.vpcf", context)
     PrecacheResource("particle", "particles/units/heroes/hero_enigma/enigma_malefice.vpcf", context)
     PrecacheResource("particle", "particles/units/heroes/hero_bristleback/bristleback_viscous_nasal_goo.vpcf", context)
@@ -43,7 +42,6 @@ function M1sterPropperGameMode:OnPlayerConnectFull(event)
     for index, playerID in ipairs(ids) do
         local team = (index == 1) and DOTA_TEAM_GOODGUYS or DOTA_TEAM_BADGUYS
         PlayerResource:SetCustomTeamAssignment(playerID, team)
-        PlayerResource:SetTeam(playerID, team)
     end
 end
 

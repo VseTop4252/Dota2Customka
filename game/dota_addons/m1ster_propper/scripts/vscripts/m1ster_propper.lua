@@ -20,17 +20,14 @@ mp_slippery_type = class({})
 -- =====================================================================
 -- VISUAL SETTINGS
 -- =====================================================================
-local MP_ZONE_PARTICLE         = "particles/units/heroes/hero_alchemist/alchemist_acid_spray.vpcf"
-local MP_FRUIT_PARTICLE        = "particles/items_fx/enchanted_mango.vpcf"
-local MP_GRAVITY_RING_PARTICLE = "particles/ui_mouseactions/drag_selected_ring.vpcf"
-local MP_GRAVITY_FILL_PARTICLE = "particles/units/heroes/hero_bloodseeker/bloodseeker_bloodrite.vpcf"
-local MP_GRAVITY_RING_COLOR    = Vector(255, 40, 40)
-local MP_KIWI_SHOW_ZONE        = true
-
--- 1 = красное кольцо | 2 = красная лужа | 3 = оба | 4 = зелёная лужа (запасной)
--- меняется на лету командой в чат: -wzone 1 / 2 / 3 / 4
-local MP_GRAVITY_ZONE_STYLE = 1
-
+local MP_ZONE_PARTICLE          = "particles/econ/items/legion/legion_dark_carnival/legion_duel_carnival_start_ring_flash.vpcf"
+local MP_FRUIT_PARTICLE         = "particles/items_fx/item_mango.vpcf"
+local MP_GRAVITY_FILL_PARTICLE  = "particles/econ/items/legion/legion_dark_carnival/legion_duel_carnival_start_ring_flash.vpcf"
+local MP_RING_PARTICLE          = "particles/ui_mouseactions/drag_selected_ring.vpcf"
+local MP_GRAVITY_SHOW_FILL      = true
+local MP_GRAVITY_SHOW_RING      = true
+local MP_GRAVITY_RING_COLOR     = Vector(255, 40, 40)
+local MP_KIWI_SHOW_ZONE         = true
 -- =====================================================================
 -- HELPERS
 -- =====================================================================
@@ -82,52 +79,26 @@ local function AddStacks(caster, target, amount, ability)
     end
 end
 
--- статичный индикатор (киви): позиция задаётся через CP0
-local function CreateRadiusIndicator(owner, pos, radius, fillParticle)
-    local fx = {}
-    if fillParticle then
-        fx.fill = ParticleManager:CreateParticle(fillParticle, PATTACH_CUSTOMORIGIN, owner)
-        ParticleManager:SetParticleControl(fx.fill, 0, pos)
-        ParticleManager:SetParticleControl(fx.fill, 1, Vector(radius, 0, 0))
-    end
-    return fx
+-- лужа (acid spray): позиция через CP0, радиус через CP1
+local function CreatePuddle(owner, pos, radius)
+    local p = ParticleManager:CreateParticle(MP_ZONE_PARTICLE, PATTACH_CUSTOMORIGIN, owner)
+    ParticleManager:SetParticleControl(p, 0, pos)
+    ParticleManager:SetParticleControl(p, 1, Vector(radius, 0, 0))
+    return p
 end
 
-local function DestroyRadiusIndicator(fx)
-    if not fx then return end
-    for _, key in ipairs({"fill", "ring"}) do
-        local p = fx[key]
-        if p then
-            ParticleManager:DestroyParticle(p, true)
-            ParticleManager:ReleaseParticleIndex(p)
-            fx[key] = nil
-        end
-    end
+-- кольцо (drag_selected_ring): цвет CP1, радиус CP2, едет за владельцем сам
+local function CreateRing(owner, radius, color)
+    local p = ParticleManager:CreateParticle(MP_RING_PARTICLE, PATTACH_ABSORIGIN_FOLLOW, owner)
+    ParticleManager:SetParticleControl(p, 1, color)
+    ParticleManager:SetParticleControl(p, 2, Vector(radius, 0, 0))
+    return p
 end
 
--- зона W: прикреплена к герою и едет за ним сама, CP0 не трогаем
-local function CreateGravityZone(caster, radius)
-    local fx = {}
-    local style = MP_GRAVITY_ZONE_STYLE
-
-    if style == 1 or style == 3 then
-        fx.ring = ParticleManager:CreateParticle(MP_GRAVITY_RING_PARTICLE, PATTACH_ABSORIGIN_FOLLOW, caster)
-        ParticleManager:SetParticleControl(fx.ring, 1, MP_GRAVITY_RING_COLOR)
-        ParticleManager:SetParticleControl(fx.ring, 2, Vector(radius, 0, 0))
-    end
-
-    if style == 2 or style == 3 then
-        fx.fill = ParticleManager:CreateParticle(MP_GRAVITY_FILL_PARTICLE, PATTACH_ABSORIGIN_FOLLOW, caster)
-        ParticleManager:SetParticleControl(fx.fill, 1, Vector(radius, 0, 0))
-    end
-
-    if style == 4 then
-        fx.fill = ParticleManager:CreateParticle(MP_ZONE_PARTICLE, PATTACH_ABSORIGIN_FOLLOW, caster)
-        ParticleManager:SetParticleControl(fx.fill, 1, Vector(radius, 0, 0))
-    end
-
-    print("[gravity] zone style=" .. style .. " ring=" .. tostring(fx.ring or -1) .. " fill=" .. tostring(fx.fill or -1))
-    return fx
+local function DestroyFx(p)
+    if not p then return end
+    ParticleManager:DestroyParticle(p, true)
+    ParticleManager:ReleaseParticleIndex(p)
 end
 
 -- =====================================================================
@@ -229,12 +200,19 @@ end
 function mp_fruit_attack:GetBehavior()
     return DOTA_ABILITY_BEHAVIOR_POINT + DOTA_ABILITY_BEHAVIOR_AUTOCAST + DOTA_ABILITY_BEHAVIOR_CHANNELLED
 end
+
+-- GetAutoCastState в этом билде отсутствует -> защищённый вызов
+function mp_fruit_attack:IsAutoCast()
+    if self.GetAutoCastState then return self:GetAutoCastState() end
+    return false
+end
+
 function mp_fruit_attack:GetChannelTime()
-    return self:GetAutoCastState() and 1.0 or 0.0
+    return self:IsAutoCast() and 1.0 or 0.0
 end
 
 function mp_fruit_attack:OnSpellStart()
-    if self:GetAutoCastState() then
+    if self:IsAutoCast() then
         self.mp_scatter_elapsed = 0
         self.mp_scatter_count = 0
         self.mp_origin = self:GetCaster():GetAbsOrigin()
@@ -251,7 +229,7 @@ function mp_fruit_attack:OnSpellStart()
 
     ProjectileManager:CreateLinearProjectile({
         Ability = self,
-        EffectName = MP_FRUIT_PARTICLE,
+        EffectName = "particles/units/heroes/hero_bristleback/bristleback_viscous_nasal_goo.vpcf",
         vSpawnOrigin = origin + Vector(0, 0, 60),
         vVelocity = direction * self:GetSpecialValueFor("orange_speed"),
         fDistance = distance,
@@ -300,11 +278,10 @@ function modifier_mp_kiwi_trap:OnCreated()
     local triggerRadius = ability and ability:GetSpecialValueFor("kiwi_trigger_radius") or 110
     if triggerRadius <= 0 then triggerRadius = 110 end
 
-    self.p_fruit = ParticleManager:CreateParticle(MP_FRUIT_PARTICLE, PATTACH_CUSTOMORIGIN, thinker)
-    ParticleManager:SetParticleControl(self.p_fruit, 0, pos + Vector(0, 0, 12))
-
-    self.fx = CreateRadiusIndicator(thinker, pos, triggerRadius,
-        MP_KIWI_SHOW_ZONE and MP_ZONE_PARTICLE or nil)
+    -- вместо отсутствующего манго: маленькая лужа = радиус срабатывания
+    if MP_KIWI_SHOW_ZONE then
+        self.p_zone = CreatePuddle(thinker, pos, triggerRadius)
+    end
 
     self:StartIntervalThink(0.03)
 end
@@ -340,14 +317,8 @@ end
 
 function modifier_mp_kiwi_trap:OnDestroy()
     if not IsServer() then return end
-    if self.p_fruit then
-        ParticleManager:DestroyParticle(self.p_fruit, true)
-        ParticleManager:ReleaseParticleIndex(self.p_fruit)
-        self.p_fruit = nil
-    end
-    DestroyRadiusIndicator(self.fx)
-    self.fx = nil
-
+    DestroyFx(self.p_zone)
+    self.p_zone = nil
     local thinker = self:GetParent()
     if thinker and not thinker:IsNull() then UTIL_Remove(thinker) end
 end
@@ -414,7 +385,7 @@ function mp_wet_dash:OnChannelFinish(interrupted)
 end
 
 -- =====================================================================
--- W: GRAVITY POTION — круг едет за героем, 2 сек. на побег, потом стяжка
+-- W: GRAVITY POTION — лужа + красная окантовка едут за героем, 2 сек, потом стяжка
 -- =====================================================================
 
 function mp_gravity_potion:OnSpellStart()
@@ -434,23 +405,28 @@ function mp_gravity_potion:OnSpellStart()
 
     EmitSoundOn("Hero_Alchemist.UnstableConcoction.Throw", caster)
 
-    local zone = CreateGravityZone(caster, radius)
+    -- лужа под героем + красное кольцо-окантовка (оба партикла грузятся в этом билде)
+    local puddle = CreatePuddle(caster, caster:GetAbsOrigin(), radius)
+    local ring   = CreateRing(caster, radius, MP_RING_COLOR)
 
     local startTime = GameRules:GetGameTime()
     local ability   = self
 
     GameRules:GetGameModeEntity():SetContextThink(DoUniqueString("mp_gravity_potion"), function()
         if not caster or caster:IsNull() or not caster:IsAlive() then
-            DestroyRadiusIndicator(zone)
+            DestroyFx(puddle); DestroyFx(ring)
             return nil
         end
 
+        local center = caster:GetAbsOrigin()
+        ParticleManager:SetParticleControl(puddle, 0, center)   -- лужа едет за героем
+        -- кольцо едет само (PATTACH_ABSORIGIN_FOLLOW)
+
         if GameRules:GetGameTime() - startTime < delay then return 0.03 end
 
-        DestroyRadiusIndicator(zone)
-        zone = nil
+        DestroyFx(puddle); DestroyFx(ring)
+        puddle = nil; ring = nil
 
-        local center = caster:GetAbsOrigin()
         local enemies = {}
         for _, enemy in pairs(FindEnemyHeroes(caster, center, radius, true)) do
             if enemy:IsAlive() and not enemy:IsInvulnerable() and not enemy:IsMagicImmune() then
@@ -660,38 +636,4 @@ function modifier_mp_ragebait:IssueForcedOrder()
         TargetIndex = caster:entindex(),
         Queue = false
     })
-end
-
--- =====================================================================
--- DEBUG: переключение вида зоны W прямо в игре (не требует рестарта)
---   -wzone 1  красное кольцо
---   -wzone 2  красная лужа (Blood Rite)
---   -wzone 3  оба сразу
---   -wzone 4  зелёная лужа (запасной, точно рабочий партикл)
---   -wtest    показать зону на 4 секунды без каста W
--- =====================================================================
-if IsServer() then
-    ListenToGameEvent("player_chat", function(event)
-        local text = string.lower(event.text or "")
-
-        local n = string.match(text, "^%-wzone%s*(%d)")
-        if n then
-            MP_GRAVITY_ZONE_STYLE = math.max(1, math.min(4, tonumber(n)))
-            Say(nil, "[gravity] стиль зоны W = " .. MP_GRAVITY_ZONE_STYLE, false)
-            return
-        end
-
-        if text == "-wtest" then
-            local hero = PlayerResource:GetSelectedHeroEntity(event.playerid)
-            if not hero or hero:IsNull() then return end
-            local ability = hero:FindAbilityByName("mp_gravity_potion")
-            local radius = ability and ability:GetSpecialValueFor("radius") or 1100
-            if radius <= 0 then radius = 1100 end
-            local fx = CreateGravityZone(hero, radius)
-            GameRules:GetGameModeEntity():SetContextThink(DoUniqueString("mp_wtest"), function()
-                DestroyRadiusIndicator(fx)
-                return nil
-            end, 4.0)
-        end
-    end, nil)
 end
