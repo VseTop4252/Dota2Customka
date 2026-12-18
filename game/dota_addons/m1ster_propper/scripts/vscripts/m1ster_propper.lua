@@ -9,25 +9,36 @@ LinkLuaModifier("modifier_mp_kiwi_root", "m1ster_propper", LUA_MODIFIER_MOTION_N
 LinkLuaModifier("modifier_mp_ragebait", "m1ster_propper", LUA_MODIFIER_MOTION_NONE)
 LinkLuaModifier("modifier_mp_ragebait_reduction", "m1ster_propper", LUA_MODIFIER_MOTION_NONE)
 LinkLuaModifier("modifier_mp_gravity_pull", "m1ster_propper", LUA_MODIFIER_MOTION_NONE)
+LinkLuaModifier("modifier_mp_clean_form", "m1ster_propper", LUA_MODIFIER_MOTION_NONE)
+LinkLuaModifier("modifier_mp_form_scatter", "m1ster_propper", LUA_MODIFIER_MOTION_NONE)
 
 mp_wet_dash = class({})
 mp_gravity_potion = class({})
 mp_fruit_attack = class({})
 mp_spit = class({})
 mp_ragebait = class({})
+mp_clean_form = class({})
 mp_slippery_type = class({})
 
 -- =====================================================================
 -- VISUAL SETTINGS
 -- =====================================================================
-local MP_ZONE_PARTICLE          = "particles/econ/items/legion/legion_dark_carnival/legion_duel_carnival_start_ring_flash.vpcf"
-local MP_FRUIT_PARTICLE         = "particles/items_fx/item_mango.vpcf"
-local MP_GRAVITY_FILL_PARTICLE  = "particles/econ/items/legion/legion_dark_carnival/legion_duel_carnival_start_ring_flash.vpcf"
-local MP_RING_PARTICLE          = "particles/ui_mouseactions/drag_selected_ring.vpcf"
-local MP_GRAVITY_SHOW_FILL      = true
-local MP_GRAVITY_SHOW_RING      = true
-local MP_GRAVITY_RING_COLOR     = Vector(255, 40, 40)
-local MP_KIWI_SHOW_ZONE         = true
+-- Зона W: плотное кольцо капель вокруг ГЕРОЯ, пересобирается без мигания.
+local MP_ZONE_DOT_PARTICLE = "particles/units/heroes/hero_bristleback/bristleback_viscous_nasal_goo.vpcf"
+local MP_ZONE_DOT_SPACING  = 50
+local MP_ZONE_DOT_MIN      = 24
+local MP_ZONE_DOT_MAX      = 120
+local MP_ZONE_REFRESH      = 0.3
+local MP_ZONE_OVERLAP      = 0.12
+
+-- Киви: постоянная лужа = радиус срабатывания.
+-- TODO (потом): заменить на 3D-модель автора (prop_dynamic + PrecacheModel).
+local MP_KIWI_PARTICLE  = "particles/units/heroes/hero_alchemist/alchemist_acid_spray.vpcf"
+local MP_KIWI_SHOW_ZONE = true
+
+-- Подсветка формы (масштаб модели работает и без партиклов)
+local MP_FORM_EFFECT = "particles/units/heroes/hero_alchemist/alchemist_acid_spray.vpcf"
+
 -- =====================================================================
 -- HELPERS
 -- =====================================================================
@@ -44,14 +55,27 @@ local function FindEnemyHeroes(caster, point, radius, includeMagicImmune)
 end
 
 local function DealDamageWithPopup(victim, attacker, damage, damage_type, ability)
-    ApplyDamage({
-        victim = victim,
-        attacker = attacker,
-        damage = damage,
-        damage_type = damage_type,
-        ability = ability
-    })
+    ApplyDamage({ victim = victim, attacker = attacker, damage = damage, damage_type = damage_type, ability = ability })
     SendOverheadEventMessage(nil, OVERHEAD_ALERT_DAMAGE, victim, damage, nil)
+end
+
+local function SpecialOr(ability, key, default)
+    local v = ability:GetSpecialValueFor(key)
+    if not v or v <= 0 then return default end
+    return v
+end
+
+local function IsInForm(unit)
+    return unit and not unit:IsNull() and unit:HasModifier("modifier_mp_clean_form")
+end
+
+-- значение form_* из KV этой же способности; nil, если герой не в форме
+local function FormSpecial(ability, key, default)
+    if not ability then return nil end
+    if not IsInForm(ability:GetCaster()) then return nil end
+    local v = ability:GetSpecialValueFor("form_" .. key)
+    if not v or v <= 0 then return default end
+    return v
 end
 
 local function GetInnateValue(caster, key, default)
@@ -65,13 +89,16 @@ end
 
 local function AddStacks(caster, target, amount, ability)
     if not IsEnemyHero(caster, target) or amount <= 0 then return end
+
     local expire = GetInnateValue(caster, "stack_expire", 10)
     local mod = target:FindModifierByName("modifier_mp_stack_counter")
     if not mod then
-        mod = target:AddNewModifier(caster, ability, "modifier_mp_stack_counter", {duration = expire})
+        -- ability = nil: иначе HUD наследует иконку и НАЗВАНИЕ способности-источника
+        mod = target:AddNewModifier(caster, nil, "modifier_mp_stack_counter", {duration = expire})
     else
         mod:SetDuration(expire, true)
     end
+
     if mod then
         local newCount = mod:GetStackCount() + amount
         mod:SetStackCount(newCount)
@@ -79,41 +106,143 @@ local function AddStacks(caster, target, amount, ability)
     end
 end
 
--- лужа (acid spray): позиция через CP0, радиус через CP1
-local function CreatePuddle(owner, pos, radius)
-    local p = ParticleManager:CreateParticle(MP_ZONE_PARTICLE, PATTACH_CUSTOMORIGIN, owner)
-    ParticleManager:SetParticleControl(p, 0, pos)
-    ParticleManager:SetParticleControl(p, 1, Vector(radius, 0, 0))
-    return p
-end
-
--- кольцо (drag_selected_ring): цвет CP1, радиус CP2, едет за владельцем сам
-local function CreateRing(owner, radius, color)
-    local p = ParticleManager:CreateParticle(MP_RING_PARTICLE, PATTACH_ABSORIGIN_FOLLOW, owner)
-    ParticleManager:SetParticleControl(p, 1, color)
-    ParticleManager:SetParticleControl(p, 2, Vector(radius, 0, 0))
+local function SafeCreate(particle, owner)
+    if not particle or particle == "" then return nil end
+    local ok, p = pcall(function() return ParticleManager:CreateParticle(particle, PATTACH_CUSTOMORIGIN, owner) end)
+    if not ok or not p or p < 0 then return nil end
     return p
 end
 
 local function DestroyFx(p)
     if not p then return end
-    ParticleManager:DestroyParticle(p, true)
-    ParticleManager:ReleaseParticleIndex(p)
+    pcall(function()
+        ParticleManager:DestroyParticle(p, true)
+        ParticleManager:ReleaseParticleIndex(p)
+    end)
+end
+
+local function CreatePuddle(owner, pos, radius)
+    local p = SafeCreate(MP_KIWI_PARTICLE, owner)
+    if not p then return nil end
+    ParticleManager:SetParticleControl(p, 0, pos)
+    ParticleManager:SetParticleControl(p, 1, Vector(radius, 0, 0))
+    return p
 end
 
 -- =====================================================================
--- SHARED STACK COUNTER
+-- ZONE: кольцо капель на земле, без мигания
+-- =====================================================================
+
+local function ZoneDotCount(radius)
+    local circ = 2 * math.pi * radius
+    return math.min(MP_ZONE_DOT_MAX, math.max(MP_ZONE_DOT_MIN, math.floor(circ / MP_ZONE_DOT_SPACING)))
+end
+
+local function ZoneDotPosition(caster, center, radius, i, n)
+    local a = (i - 1) * (2 * math.pi / n)
+    local pos = center + Vector(math.cos(a) * radius, math.sin(a) * radius, 0)
+    pos.z = GetGroundHeight(pos, caster) + 12
+    return pos
+end
+
+local function ZoneBuild(caster, radius)
+    local n = ZoneDotCount(radius)
+    local center = caster:GetAbsOrigin()
+    local zone = {handles = {}, radius = radius, born = GameRules:GetGameTime()}
+    for i = 1, n do
+        local p = SafeCreate(MP_ZONE_DOT_PARTICLE, caster)
+        if p then
+            ParticleManager:SetParticleControl(p, 0, ZoneDotPosition(caster, center, radius, i, n))
+            zone.handles[i] = p
+        end
+    end
+    return zone
+end
+
+local function ZoneDestroy(zone)
+    if not zone then return end
+    for _, p in pairs(zone.handles) do DestroyFx(p) end
+    zone.handles = {}
+end
+
+local function ZoneSwap(state, caster, radius)
+    if state.zone then
+        state.old = state.zone
+        state.oldDieAt = GameRules:GetGameTime() + MP_ZONE_OVERLAP
+    end
+    state.zone = ZoneBuild(caster, radius)
+end
+
+local function ZoneTick(state)
+    if state.old and GameRules:GetGameTime() >= state.oldDieAt then
+        ZoneDestroy(state.old)
+        state.old = nil
+    end
+end
+
+local function ZoneKill(state)
+    ZoneDestroy(state.zone); state.zone = nil
+    ZoneDestroy(state.old);  state.old = nil
+end
+
+-- =====================================================================
+-- KIWI
+-- =====================================================================
+
+local function KiwiParams(ability)
+    local count    = SpecialOr(ability, "kiwi_count", 20)
+    local scatter  = SpecialOr(ability, "kiwi_scatter_radius", 500)
+    local lifetime = SpecialOr(ability, "kiwi_lifetime", 10)
+    local trigger  = SpecialOr(ability, "kiwi_trigger_radius", 110)
+    local damage   = SpecialOr(ability, "kiwi_damage", 90)
+    local root     = SpecialOr(ability, "kiwi_root_duration", 0.75)
+    local stacks   = SpecialOr(ability, "kiwi_stacks", 2)
+
+    local fc = FormSpecial(ability, "kiwi_count", 0)
+    if fc then count = math.floor(fc) end
+    local ft = FormSpecial(ability, "kiwi_trigger_radius", 0)
+    if ft then trigger = ft end
+
+    return count, scatter, lifetime, trigger, damage, root, stacks
+end
+
+local function SpawnKiwi(caster, ability, origin, scatter, lifetime, trigger, damage, root, stacks)
+    local angle = RandomFloat(0, 2 * math.pi)
+    local r = scatter * math.sqrt(RandomFloat(0, 1))
+    local pos = origin + Vector(math.cos(angle) * r, math.sin(angle) * r, 0)
+    pos.z = GetGroundHeight(pos, caster)
+    CreateModifierThinker(caster, ability, "modifier_mp_kiwi_trap", {
+        duration = lifetime,
+        trigger_radius = trigger,
+        damage = damage,
+        root = root,
+        stacks = stacks,
+    }, pos, caster:GetTeamNumber(), false)
+end
+
+-- =====================================================================
+-- SHARED STACK COUNTER (иконка гу + число стаков над HP)
 -- =====================================================================
 
 modifier_mp_stack_counter = class({})
+function modifier_mp_stack_counter:IsHidden() return false end
 function modifier_mp_stack_counter:IsDebuff() return true end
 function modifier_mp_stack_counter:IsPurgable() return false end
 function modifier_mp_stack_counter:RemoveOnDeath() return true end
+function modifier_mp_stack_counter:GetTextureName() return "bristleback_viscous_nasal_goo" end
 function modifier_mp_stack_counter:DeclareFunctions() return {MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE} end
 function modifier_mp_stack_counter:GetModifierMoveSpeedBonus_Percentage()
-    local caster   = self:GetCaster()
-    local perStack = GetInnateValue(caster, "stack_slow", 1)
-    local cap      = GetInnateValue(caster, "max_slow", 80)
+    local caster = self:GetCaster()
+    local perStack, cap = 1, 80
+    if caster and not caster:IsNull() then
+        local innate = caster:FindAbilityByName("mp_slippery_type")
+        if innate then
+            local s = innate:GetSpecialValueFor("stack_slow")
+            local c = innate:GetSpecialValueFor("max_slow")
+            if s and s > 0 then perStack = s end
+            if c and c > 0 then cap = c end
+        end
+    end
     return -math.min(cap, self:GetStackCount() * perStack)
 end
 
@@ -129,14 +258,17 @@ function modifier_mp_innate_aura:DeclareFunctions() return {MODIFIER_PROPERTY_ST
 
 function modifier_mp_innate_aura:GetModifierStatusResistanceStacking()
     local ability = self:GetAbility()
-    local perLvl = ability and ability:GetSpecialValueFor("status_resistance_per_level") or 2
-    local cap    = ability and ability:GetSpecialValueFor("status_resistance_cap") or 50
+    local perLvl = ability and SpecialOr(ability, "status_resistance_per_level", 2) or 2
+    local cap    = ability and SpecialOr(ability, "status_resistance_cap", 50) or 50
     return math.min(cap, self:GetParent():GetLevel() * perLvl)
 end
 
 function modifier_mp_innate_aura:GetAuraRadius()
     local ability = self:GetAbility()
-    return ability and ability:GetSpecialValueFor("aura_radius") or 600
+    if not ability then return 600 end
+    local formRadius = FormSpecial(ability, "aura_radius", 0)
+    if formRadius then return formRadius end
+    return SpecialOr(ability, "aura_radius", 600)
 end
 function modifier_mp_innate_aura:GetAuraSearchTeam() return DOTA_UNIT_TARGET_TEAM_ENEMY end
 function modifier_mp_innate_aura:GetAuraSearchType() return DOTA_UNIT_TARGET_HERO end
@@ -159,7 +291,12 @@ function modifier_mp_innate_aura_target:ApplyTick()
     elseif lvl >= 15 then stacks = 4
     elseif lvl >= 10 then stacks = 3
     elseif lvl >= 5  then stacks = 2 end
-    AddStacks(caster, self:GetParent(), stacks, self:GetAbility())
+
+    local ability = self:GetAbility()
+    local mult = ability and FormSpecial(ability, "stack_mult", 1)
+    if mult then stacks = math.floor(stacks * mult) end
+
+    AddStacks(caster, self:GetParent(), stacks, ability)
 end
 function modifier_mp_innate_aura_target:OnIntervalThink() self:ApplyTick() end
 
@@ -169,8 +306,8 @@ function modifier_mp_status_resistance:IsPurgable() return false end
 function modifier_mp_status_resistance:DeclareFunctions() return {MODIFIER_PROPERTY_STATUS_RESISTANCE_STACKING} end
 function modifier_mp_status_resistance:GetModifierStatusResistanceStacking()
     local ability = self:GetParent():FindAbilityByName("mp_slippery_type")
-    local perLvl = ability and ability:GetSpecialValueFor("status_resistance_per_level") or 2
-    local cap    = ability and ability:GetSpecialValueFor("status_resistance_cap") or 50
+    local perLvl = ability and SpecialOr(ability, "status_resistance_per_level", 2) or 2
+    local cap    = ability and SpecialOr(ability, "status_resistance_cap", 50) or 50
     return math.min(cap, self:GetParent():GetLevel() * perLvl)
 end
 
@@ -178,6 +315,8 @@ function mp_slippery_type:GetIntrinsicModifierName() return "modifier_mp_innate_
 
 -- =====================================================================
 -- E: FRUIT ATTACK
+-- Апельсин обычно; киви-шторм по Alt-касту (или автокасту).
+-- В форме: апельсин + киви одним кастом, без канала.
 -- =====================================================================
 
 function mp_fruit_attack:OnProjectileHit(target, location)
@@ -185,44 +324,75 @@ function mp_fruit_attack:OnProjectileHit(target, location)
     local caster = self:GetCaster()
     if not caster or caster:IsNull() then return true end
 
-    local dmg    = self:GetSpecialValueFor("orange_damage")
-    local stacks = self:GetSpecialValueFor("orange_stacks")
-    local radius = self:GetSpecialValueFor("orange_radius")
+    local dmg     = SpecialOr(self, "orange_damage", 200)
+    local stacks  = SpecialOr(self, "orange_stacks", 3)
+    local radius  = SpecialOr(self, "orange_radius", 400)
+    local rootDur = SpecialOr(self, "orange_root_duration", 0.8)
+
+    local mult = FormSpecial(self, "orange_root_mult", 1)
+    if mult then rootDur = rootDur * mult end
 
     for _, enemy in pairs(FindEnemyHeroes(caster, location, radius, true)) do
         DealDamageWithPopup(enemy, caster, dmg, DAMAGE_TYPE_PURE, self)
         AddStacks(caster, enemy, stacks, self)
+        -- урон сквозь BKB, обездвиживание — нет
+        if not enemy:IsMagicImmune() and not enemy:IsInvulnerable() then
+            enemy:AddNewModifier(caster, self, "modifier_mp_kiwi_root", {duration = rootDur})
+        end
     end
     EmitSoundOnLocationWithCaster(location, "Hero_Techies.LandMine.Plant", caster)
     return true
 end
 
 function mp_fruit_attack:GetBehavior()
-    return DOTA_ABILITY_BEHAVIOR_POINT + DOTA_ABILITY_BEHAVIOR_AUTOCAST + DOTA_ABILITY_BEHAVIOR_CHANNELLED
+    local b = DOTA_ABILITY_BEHAVIOR_POINT + DOTA_ABILITY_BEHAVIOR_AUTOCAST + DOTA_ABILITY_BEHAVIOR_CHANNELLED
+    if DOTA_ABILITY_BEHAVIOR_ALT_CASTABLE then
+        b = b + DOTA_ABILITY_BEHAVIOR_ALT_CASTABLE
+    end
+    return b
 end
 
--- GetAutoCastState в этом билде отсутствует -> защищённый вызов
-function mp_fruit_attack:IsAutoCast()
-    if self.GetAutoCastState then return self:GetAutoCastState() end
+-- Диагностика: один раз печатает, какие методы каста есть в билде
+function mp_fruit_attack:ProbeCastModes()
+    if self.mp_probed then return end
+    self.mp_probed = true
+    local names = { "IsAltCast", "GetAltCastState", "GetAutoCastState", "GetToggleState" }
+    for _, n in ipairs(names) do
+        print("[fruit] " .. n .. " exists = " .. tostring(self[n] ~= nil))
+    end
+    print("[fruit] ALT_CASTABLE flag = " .. tostring(DOTA_ABILITY_BEHAVIOR_ALT_CASTABLE ~= nil))
+end
+
+-- Alt-каст -> автокаст. Все вызовы через pcall.
+function mp_fruit_attack:IsKiwiCast()
+    local probes = { "IsAltCast", "GetAltCastState", "GetAutoCastState" }
+    for _, name in ipairs(probes) do
+        local fn = self[name]
+        if fn then
+            local ok, res = pcall(fn, self)
+            if ok and res then
+                if not self.mp_mode_logged then
+                    self.mp_mode_logged = true
+                    print("[fruit] kiwi mode via " .. name)
+                end
+                return true
+            end
+        end
+    end
     return false
 end
 
 function mp_fruit_attack:GetChannelTime()
-    return self:IsAutoCast() and 1.0 or 0.0
+    if IsInForm(self:GetCaster()) then return 0.0 end
+    return self:IsKiwiCast() and 1.0 or 0.0
 end
 
-function mp_fruit_attack:OnSpellStart()
-    if self:IsAutoCast() then
-        self.mp_scatter_elapsed = 0
-        self.mp_scatter_count = 0
-        self.mp_origin = self:GetCaster():GetAbsOrigin()
-        return
-    end
+function mp_fruit_attack:ThrowOrange()
     local caster = self:GetCaster()
     local point = self:GetCursorPosition()
     local origin = caster:GetAbsOrigin()
     local delta = point - origin
-    local maxRange = self:GetSpecialValueFor("orange_range")
+    local maxRange = SpecialOr(self, "orange_range", 1000)
     local distance = math.min(delta:Length2D(), maxRange)
     local direction = delta:Normalized()
     if direction:Length2D() < 0.01 then direction = caster:GetForwardVector() end
@@ -231,7 +401,7 @@ function mp_fruit_attack:OnSpellStart()
         Ability = self,
         EffectName = "particles/units/heroes/hero_bristleback/bristleback_viscous_nasal_goo.vpcf",
         vSpawnOrigin = origin + Vector(0, 0, 60),
-        vVelocity = direction * self:GetSpecialValueFor("orange_speed"),
+        vVelocity = direction * SpecialOr(self, "orange_speed", 1200),
         fDistance = distance,
         fStartRadius = 24,
         fEndRadius = 24,
@@ -243,44 +413,96 @@ function mp_fruit_attack:OnSpellStart()
     })
 end
 
+function mp_fruit_attack:OnSpellStart()
+    local caster = self:GetCaster()
+    self:ProbeCastModes()
+
+    if IsInForm(caster) then
+        self:ThrowOrange()
+        local count, scatter, lifetime, trigger, damage, root, stacks = KiwiParams(self)
+        caster:AddNewModifier(caster, self, "modifier_mp_form_scatter", {
+            duration = 1.2,
+            count = count, scatter = scatter, lifetime = lifetime,
+            trigger = trigger, damage = damage, root = root, stacks = stacks,
+        })
+        return
+    end
+
+    if self:IsKiwiCast() then
+        self.mp_scatter_elapsed = 0
+        self.mp_scatter_count = 0
+        self.mp_origin = caster:GetAbsOrigin()
+        return
+    end
+
+    self:ThrowOrange()
+end
+
 function mp_fruit_attack:OnChannelThink(dt)
-    self.mp_scatter_elapsed = self.mp_scatter_elapsed + dt
+    self.mp_scatter_elapsed = (self.mp_scatter_elapsed or 0) + dt
+    if not self.mp_origin then self.mp_origin = self:GetCaster():GetAbsOrigin() end
 
-    local maxCount = self:GetSpecialValueFor("kiwi_count")
-    local scatter  = self:GetSpecialValueFor("kiwi_scatter_radius")
-    local lifetime = self:GetSpecialValueFor("kiwi_lifetime")
-
-    local desired = math.min(maxCount, math.floor(self.mp_scatter_elapsed * maxCount) + 1)
-    while self.mp_scatter_count < desired do
-        self.mp_scatter_count = self.mp_scatter_count + 1
-        local angle = RandomFloat(0, 2 * math.pi)
-        local radius = scatter * math.sqrt(RandomFloat(0, 1))
-        local pos = self.mp_origin + Vector(math.cos(angle) * radius, math.sin(angle) * radius, 0)
-        CreateModifierThinker(self:GetCaster(), self, "modifier_mp_kiwi_trap",
-            {duration = lifetime}, pos, self:GetCaster():GetTeamNumber(), false)
+    local count, scatter, lifetime, trigger, damage, root, stacks = KiwiParams(self)
+    local desired = math.min(count, math.floor(self.mp_scatter_elapsed * count) + 1)
+    while (self.mp_scatter_count or 0) < desired do
+        self.mp_scatter_count = (self.mp_scatter_count or 0) + 1
+        SpawnKiwi(self:GetCaster(), self, self.mp_origin, scatter, lifetime, trigger, damage, root, stacks)
     end
 end
 
 function mp_fruit_attack:OnChannelFinish(interrupted)
-    -- Already scattered kiwis intentionally remain on the ground if the cast is interrupted.
+    -- уже разбросанные киви остаются на земле
+end
+
+-- разброс киви без канала (форма)
+modifier_mp_form_scatter = class({})
+function modifier_mp_form_scatter:IsHidden() return true end
+function modifier_mp_form_scatter:IsPurgable() return false end
+function modifier_mp_form_scatter:OnCreated(kv)
+    if not IsServer() then return end
+    self.count    = tonumber(kv.count) or 30
+    self.scatter  = tonumber(kv.scatter) or 500
+    self.lifetime = tonumber(kv.lifetime) or 10
+    self.trigger  = tonumber(kv.trigger) or 140
+    self.damage   = tonumber(kv.damage) or 150
+    self.root     = tonumber(kv.root) or 0.75
+    self.stacks   = tonumber(kv.stacks) or 2
+    self.origin   = self:GetCaster():GetAbsOrigin()
+    self.spawned  = 0
+    self.elapsed  = 0
+    self:StartIntervalThink(0.05)
+end
+function modifier_mp_form_scatter:OnIntervalThink()
+    if not IsServer() then return end
+    self.elapsed = self.elapsed + 0.05
+    local desired = math.min(self.count, math.floor(self.elapsed * self.count) + 1)
+    while self.spawned < desired do
+        self.spawned = self.spawned + 1
+        SpawnKiwi(self:GetCaster(), self:GetAbility(), self.origin, self.scatter, self.lifetime,
+            self.trigger, self.damage, self.root, self.stacks)
+    end
+    if self.spawned >= self.count then self:Destroy() end
 end
 
 modifier_mp_kiwi_trap = class({})
 function modifier_mp_kiwi_trap:IsHidden() return false end
 function modifier_mp_kiwi_trap:IsPurgable() return false end
 
-function modifier_mp_kiwi_trap:OnCreated()
+function modifier_mp_kiwi_trap:OnCreated(kv)
     if not IsServer() then return end
     local thinker = self:GetParent()
     local pos     = thinker:GetAbsOrigin()
     local ability = self:GetAbility()
 
-    local triggerRadius = ability and ability:GetSpecialValueFor("kiwi_trigger_radius") or 110
-    if triggerRadius <= 0 then triggerRadius = 110 end
+    self.trigger = tonumber(kv.trigger_radius) or (ability and SpecialOr(ability, "kiwi_trigger_radius", 110) or 110)
+    self.damage  = tonumber(kv.damage) or (ability and SpecialOr(ability, "kiwi_damage", 90) or 90)
+    self.root    = tonumber(kv.root) or (ability and SpecialOr(ability, "kiwi_root_duration", 0.75) or 0.75)
+    self.stacks  = tonumber(kv.stacks) or (ability and SpecialOr(ability, "kiwi_stacks", 2) or 2)
+    if self.trigger <= 0 then self.trigger = 110 end
+    if self.stacks <= 0 then self.stacks = 2 end
 
-    -- вместо отсутствующего манго: маленькая лужа = радиус срабатывания
     if MP_KIWI_SHOW_ZONE then
-        self.p_zone = CreatePuddle(thinker, pos, triggerRadius)
+        self.p_zone = CreatePuddle(thinker, pos, self.trigger)
     end
 
     self:StartIntervalThink(0.03)
@@ -291,23 +513,15 @@ function modifier_mp_kiwi_trap:OnIntervalThink()
     local caster  = self:GetCaster()
     if not caster or caster:IsNull() then self:Destroy(); return end
 
-    local ability       = self:GetAbility()
-    local triggerRadius = ability and ability:GetSpecialValueFor("kiwi_trigger_radius") or 110
-    local dmg           = ability and ability:GetSpecialValueFor("kiwi_damage") or 90
-    local rootDur       = ability and ability:GetSpecialValueFor("kiwi_root_duration") or 0.75
-    local stacks        = ability and ability:GetSpecialValueFor("kiwi_stacks") or 2
-    if triggerRadius <= 0 then triggerRadius = 110 end
-    if stacks <= 0 then stacks = 2 end
-
-    local units = FindUnitsInRadius(caster:GetTeamNumber(), thinker:GetAbsOrigin(), nil, triggerRadius,
+    local units = FindUnitsInRadius(caster:GetTeamNumber(), thinker:GetAbsOrigin(), nil, self.trigger,
         DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_HERO + DOTA_UNIT_TARGET_BASIC,
         DOTA_UNIT_TARGET_FLAG_NONE, FIND_ANY_ORDER, false)
 
     for _, enemy in pairs(units) do
         if not enemy:IsMagicImmune() and not enemy:IsInvulnerable() then
-            DealDamageWithPopup(enemy, caster, dmg, DAMAGE_TYPE_MAGICAL, ability)
-            AddStacks(caster, enemy, stacks, ability)
-            enemy:AddNewModifier(caster, ability, "modifier_mp_kiwi_root", {duration = rootDur})
+            DealDamageWithPopup(enemy, caster, self.damage, DAMAGE_TYPE_MAGICAL, self:GetAbility())
+            AddStacks(caster, enemy, self.stacks, self:GetAbility())
+            enemy:AddNewModifier(caster, self:GetAbility(), "modifier_mp_kiwi_root", {duration = self.root})
             EmitSoundOnLocationWithCaster(thinker:GetAbsOrigin(), "Hero_Techies.LandMine.Plant", caster)
             self:Destroy()
             return
@@ -329,13 +543,27 @@ function modifier_mp_kiwi_root:IsPurgable() return true end
 function modifier_mp_kiwi_root:CheckState() return {[MODIFIER_STATE_ROOTED] = true} end
 
 -- =====================================================================
--- Q: WET DASH
+-- Q: WET DASH (в форме быстрее/дальше, стаков вдвое больше; канал остаётся)
 -- =====================================================================
 
+local function DashParams(ability)
+    local distance = SpecialOr(ability, "distance", 1000)
+    local speed    = SpecialOr(ability, "speed", 1200)
+    local stacks   = SpecialOr(ability, "stacks", 1)
+
+    local bonus = FormSpecial(ability, "distance_bonus", 0)
+    if bonus then distance = distance + bonus end
+    local fs = FormSpecial(ability, "speed", 0)
+    if fs then speed = fs end
+    local mult = FormSpecial(ability, "stack_mult", 1)
+    if mult then stacks = math.floor(stacks * mult) end
+
+    return distance, speed, stacks
+end
+
 function mp_wet_dash:GetChannelTime()
-    local dist = self:GetSpecialValueFor("distance")
-    local spd  = self:GetSpecialValueFor("speed")
-    return dist / spd
+    local distance, speed = DashParams(self)
+    return distance / speed
 end
 
 function mp_wet_dash:OnSpellStart()
@@ -353,9 +581,7 @@ function mp_wet_dash:OnChannelThink(dt)
     local caster = self:GetCaster()
     if not caster or caster:IsNull() or not caster:IsAlive() then return end
 
-    local distance = self:GetSpecialValueFor("distance")
-    local speed    = self:GetSpecialValueFor("speed")
-    local stacks   = self:GetSpecialValueFor("stacks")
+    local distance, speed, stacks = DashParams(self)
 
     local step = math.min(speed * dt, distance - self.mp_travelled)
     if step <= 0 then caster:InterruptChannel(); return end
@@ -385,48 +611,60 @@ function mp_wet_dash:OnChannelFinish(interrupted)
 end
 
 -- =====================================================================
--- W: GRAVITY POTION — лужа + красная окантовка едут за героем, 2 сек, потом стяжка
+-- W: GRAVITY POTION — кольцо капель 2 сек, потом стяжка
 -- =====================================================================
+
+local function GravityParams(ability)
+    local delay       = SpecialOr(ability, "delay", 2)
+    local radius      = SpecialOr(ability, "radius", 1100)
+    local speed       = SpecialOr(ability, "pull_speed", 900)
+    local finalRadius = SpecialOr(ability, "pull_final_radius", 130)
+    local maxPull     = SpecialOr(ability, "pull_max_duration", 4)
+    local bonusStacks = 0
+
+    local rb = FormSpecial(ability, "radius_bonus", 0)
+    if rb then radius = radius + rb end
+    local fd = FormSpecial(ability, "delay", 0)
+    if fd then delay = fd end
+    local fsp = FormSpecial(ability, "pull_speed", 0)
+    if fsp then speed = fsp end
+    local bs = FormSpecial(ability, "bonus_stacks", 0)
+    if bs then bonusStacks = math.floor(bs) end
+
+    return delay, radius, speed, finalRadius, maxPull, bonusStacks
+end
 
 function mp_gravity_potion:OnSpellStart()
     local caster = self:GetCaster()
-
-    local delay       = self:GetSpecialValueFor("delay")
-    local radius      = self:GetSpecialValueFor("radius")
-    local speed       = self:GetSpecialValueFor("pull_speed")
-    local finalRadius = self:GetSpecialValueFor("pull_final_radius")
-    local maxPull     = self:GetSpecialValueFor("pull_max_duration")
-
-    if delay       <= 0 then delay       = 2    end
-    if radius      <= 0 then radius      = 1100 end
-    if speed       <= 0 then speed       = 900  end
-    if finalRadius <= 0 then finalRadius = 130  end
-    if maxPull     <= 0 then maxPull     = 4    end
+    local delay, radius, speed, finalRadius, maxPull, bonusStacks = GravityParams(self)
 
     EmitSoundOn("Hero_Alchemist.UnstableConcoction.Throw", caster)
 
-    -- лужа под героем + красное кольцо-окантовка (оба партикла грузятся в этом билде)
-    local puddle = CreatePuddle(caster, caster:GetAbsOrigin(), radius)
-    local ring   = CreateRing(caster, radius, MP_RING_COLOR)
+    local zs = {}
+    ZoneSwap(zs, caster, radius)
 
     local startTime = GameRules:GetGameTime()
     local ability   = self
 
     GameRules:GetGameModeEntity():SetContextThink(DoUniqueString("mp_gravity_potion"), function()
         if not caster or caster:IsNull() or not caster:IsAlive() then
-            DestroyFx(puddle); DestroyFx(ring)
+            ZoneKill(zs)
             return nil
         end
 
+        local now = GameRules:GetGameTime()
+        ZoneTick(zs)
+
+        if now - startTime < delay then
+            if zs.zone and now - zs.zone.born >= MP_ZONE_REFRESH then
+                ZoneSwap(zs, caster, radius)
+            end
+            return 0.03
+        end
+
+        ZoneKill(zs)
+
         local center = caster:GetAbsOrigin()
-        ParticleManager:SetParticleControl(puddle, 0, center)   -- лужа едет за героем
-        -- кольцо едет само (PATTACH_ABSORIGIN_FOLLOW)
-
-        if GameRules:GetGameTime() - startTime < delay then return 0.03 end
-
-        DestroyFx(puddle); DestroyFx(ring)
-        puddle = nil; ring = nil
-
         local enemies = {}
         for _, enemy in pairs(FindEnemyHeroes(caster, center, radius, true)) do
             if enemy:IsAlive() and not enemy:IsInvulnerable() and not enemy:IsMagicImmune() then
@@ -441,6 +679,7 @@ function mp_gravity_potion:OnSpellStart()
                 speed        = speed,
                 angle        = (i - 1) * (2 * math.pi / #enemies),
                 final_radius = finalRadius + ((i % 2 == 0) and 30 or 0),
+                bonus_stacks = bonusStacks,
             })
         end
         return nil
@@ -448,15 +687,12 @@ function mp_gravity_potion:OnSpellStart()
 end
 
 modifier_mp_gravity_pull = class({})
-
 function modifier_mp_gravity_pull:IsHidden() return false end
 function modifier_mp_gravity_pull:IsDebuff() return true end
 function modifier_mp_gravity_pull:IsPurgable() return false end
 function modifier_mp_gravity_pull:RemoveOnDeath() return true end
 function modifier_mp_gravity_pull:GetTextureName() return "alchemist_unstable_concoction_throw" end
-function modifier_mp_gravity_pull:GetEffectName()
-    return "particles/units/heroes/hero_enigma/enigma_malefice.vpcf"
-end
+function modifier_mp_gravity_pull:GetEffectName() return "particles/units/heroes/hero_enigma/enigma_malefice.vpcf" end
 function modifier_mp_gravity_pull:GetEffectAttachType() return PATTACH_OVERHEAD_FOLLOW end
 
 function modifier_mp_gravity_pull:CheckState()
@@ -472,8 +708,10 @@ function modifier_mp_gravity_pull:OnCreated(kv)
     self.speed        = tonumber(kv.speed) or 900
     self.angle        = tonumber(kv.angle) or 0
     self.final_radius = tonumber(kv.final_radius) or 130
+    self.bonus_stacks = tonumber(kv.bonus_stacks) or 0
     if self.speed <= 0 then self.speed = 900 end
     if self.final_radius <= 0 then self.final_radius = 130 end
+    self.arrived = false
     self.tick = 0.03
     if IsServer() then
         self:GetParent():Stop()
@@ -486,9 +724,9 @@ function modifier_mp_gravity_pull:OnRefresh(kv)
     self.speed        = tonumber(kv.speed) or self.speed
     self.angle        = tonumber(kv.angle) or self.angle
     self.final_radius = tonumber(kv.final_radius) or self.final_radius
+    self.bonus_stacks = tonumber(kv.bonus_stacks) or self.bonus_stacks
     if self.speed <= 0 then self.speed = 900 end
     if self.final_radius <= 0 then self.final_radius = 130 end
-    self:OnIntervalThink()
 end
 
 function modifier_mp_gravity_pull:OnIntervalThink()
@@ -511,6 +749,7 @@ function modifier_mp_gravity_pull:OnIntervalThink()
     if dist <= math.max(step, 10) then
         dest.z = GetGroundHeight(dest, parent)
         parent:SetAbsOrigin(dest)
+        self.arrived = true
         self:Destroy()
         return
     end
@@ -525,11 +764,14 @@ function modifier_mp_gravity_pull:OnDestroy()
     local parent = self:GetParent()
     if parent and not parent:IsNull() then
         FindClearSpaceForUnit(parent, parent:GetAbsOrigin(), true)
+        if self.arrived and self.bonus_stacks > 0 then
+            AddStacks(self:GetCaster(), parent, self.bonus_stacks, self:GetAbility())
+        end
     end
 end
 
 -- =====================================================================
--- D: SPIT
+-- D: SPIT (в форме меняется ТОЛЬКО радиус)
 -- =====================================================================
 
 function mp_spit:OnProjectileHit(target, location)
@@ -537,9 +779,9 @@ function mp_spit:OnProjectileHit(target, location)
         return true
     end
     local caster = self:GetCaster()
-    local base   = self:GetSpecialValueFor("base_damage")
-    local per    = self:GetSpecialValueFor("damage_per_stack")
-    local rad    = self:GetSpecialValueFor("splash_radius")
+    local base = SpecialOr(self, "base_damage", 50)
+    local per  = SpecialOr(self, "damage_per_stack", 35)
+    local rad  = FormSpecial(self, "splash_radius", 0) or SpecialOr(self, "splash_radius", 200)
 
     for _, enemy in pairs(FindEnemyHeroes(caster, target:GetAbsOrigin(), rad, true)) do
         local mod = enemy:FindModifierByName("modifier_mp_stack_counter")
@@ -559,7 +801,7 @@ function mp_spit:OnSpellStart()
         Source = caster,
         Ability = self,
         EffectName = "particles/units/heroes/hero_bristleback/bristleback_viscous_nasal_goo.vpcf",
-        iMoveSpeed = self:GetSpecialValueFor("projectile_speed"),
+        iMoveSpeed = SpecialOr(self, "projectile_speed", 1200),
         bDodgeable = false,
         bVisibleToEnemies = true,
         bProvidesVision = false
@@ -567,22 +809,88 @@ function mp_spit:OnSpellStart()
 end
 
 -- =====================================================================
--- R: RAGEBAIT
+-- R: ГЕНЕРАЛЬНАЯ УБОРКА (форма + таунт на входе)
+-- =====================================================================
+
+function mp_clean_form:OnSpellStart()
+    local caster   = self:GetCaster()
+    local duration = SpecialOr(self, "duration", 14)
+    local taunt    = SpecialOr(self, "taunt_duration", 3)
+
+    caster:AddNewModifier(caster, self, "modifier_mp_clean_form", {
+        duration          = duration,
+        movespeed         = SpecialOr(self, "bonus_movespeed", 20),
+        scale             = SpecialOr(self, "model_scale", 25),
+        status_resistance = SpecialOr(self, "bonus_status_resistance", 20),
+    })
+
+    EmitGlobalSound("Hero_Axe.BerserkersCall")
+
+    for _, enemy in pairs(FindEnemyHeroes(caster, caster:GetAbsOrigin(), 25000, true)) do
+        if enemy:IsRealHero() and enemy:IsAlive() and not enemy:IsInvulnerable() then
+            enemy:AddNewModifier(caster, self, "modifier_mp_ragebait",
+                {duration = taunt, caster_entindex = caster:entindex()})
+        end
+    end
+    print("[form] active " .. duration .. "s, taunt " .. taunt .. "s")
+end
+
+modifier_mp_clean_form = class({})
+function modifier_mp_clean_form:IsHidden() return false end
+function modifier_mp_clean_form:IsPurgable() return false end
+function modifier_mp_clean_form:IsBuff() return true end
+function modifier_mp_clean_form:GetTextureName() return "alchemist_chemical_rage" end
+function modifier_mp_clean_form:GetEffectName() return MP_FORM_EFFECT end
+function modifier_mp_clean_form:GetEffectAttachType() return PATTACH_ABSORIGIN_FOLLOW end
+
+function modifier_mp_clean_form:DeclareFunctions()
+    return {
+        MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE,
+        MODIFIER_PROPERTY_MODEL_SCALE,
+        MODIFIER_PROPERTY_STATUS_RESISTANCE_STACKING,
+    }
+end
+
+function modifier_mp_clean_form:OnCreated(kv)
+    self.ms    = tonumber(kv.movespeed) or 20
+    self.scale = tonumber(kv.scale) or 25
+    self.sr    = tonumber(kv.status_resistance) or 20
+    if IsServer() then self:StartIntervalThink(1.0) end
+end
+
+function modifier_mp_clean_form:GetModifierMoveSpeedBonus_Percentage() return self.ms end
+function modifier_mp_clean_form:GetModifierModelScale() return self.scale end
+function modifier_mp_clean_form:GetModifierStatusResistanceStacking() return self.sr end
+
+-- пока форма активна, Загрязнение на врагах не спадает
+function modifier_mp_clean_form:OnIntervalThink()
+    if not IsServer() then return end
+    local caster = self:GetParent()
+    if not caster or caster:IsNull() then return end
+    local expire = GetInnateValue(caster, "stack_expire", 10)
+    local left = self:GetRemainingTime()
+    for _, enemy in pairs(FindEnemyHeroes(caster, caster:GetAbsOrigin(), 25000, true)) do
+        local m = enemy:FindModifierByName("modifier_mp_stack_counter")
+        if m then m:SetDuration(left + expire, true) end
+    end
+end
+
+-- =====================================================================
+-- ТАУНТ (используется формой) + старый Рейджбайт как запасной ульта
 -- =====================================================================
 
 function mp_ragebait:OnSpellStart()
     local caster = self:GetCaster()
-    local duration = self:GetSpecialValueFor("duration")
-    local reduction = self:GetSpecialValueFor("damage_reduction")
+    local duration = SpecialOr(self, "duration", 6)
+    local reduction = SpecialOr(self, "damage_reduction", 30)
 
     caster:AddNewModifier(caster, self, "modifier_mp_ragebait_reduction",
         {duration = duration, reduction = reduction})
 
     EmitGlobalSound("Hero_Axe.BerserkersCall")
 
-    local enemies = FindEnemyHeroes(caster, caster:GetAbsOrigin(), 25000, true)
-    for _, enemy in pairs(enemies) do
-        if not enemy:IsNull() and enemy:IsRealHero() and enemy:IsAlive() and not enemy:IsInvulnerable() then
+    for _, enemy in pairs(FindEnemyHeroes(caster, caster:GetAbsOrigin(), 25000, true)) do
+        if enemy:IsRealHero() and enemy:IsAlive() and not enemy:IsInvulnerable() then
             enemy:AddNewModifier(caster, self, "modifier_mp_ragebait",
                 {duration = duration, caster_entindex = caster:entindex()})
         end
@@ -636,4 +944,35 @@ function modifier_mp_ragebait:IssueForcedOrder()
         TargetIndex = caster:entindex(),
         Queue = false
     })
+end
+
+-- =====================================================================
+-- DEBUG (чат): -wtest — кольцо W на 4 секунды без каста
+-- =====================================================================
+if IsServer() then
+    ListenToGameEvent("player_chat", function(event)
+        if string.lower(event.text or "") ~= "-wtest" then return end
+
+        local hero = PlayerResource:GetSelectedHeroEntity(event.playerid)
+        if not hero or hero:IsNull() then return end
+        local ability = hero:FindAbilityByName("mp_gravity_potion")
+        local radius = ability and SpecialOr(ability, "radius", 1100) or 1100
+
+        local zs = {}
+        ZoneSwap(zs, hero, radius)
+        local untilTime = GameRules:GetGameTime() + 4.0
+
+        GameRules:GetGameModeEntity():SetContextThink(DoUniqueString("mp_wtest"), function()
+            local now = GameRules:GetGameTime()
+            ZoneTick(zs)
+            if now > untilTime then
+                ZoneKill(zs)
+                return nil
+            end
+            if hero and not hero:IsNull() and zs.zone and now - zs.zone.born >= MP_ZONE_REFRESH then
+                ZoneSwap(zs, hero, radius)
+            end
+            return 0.03
+        end, 0.03)
+    end, nil)
 end
